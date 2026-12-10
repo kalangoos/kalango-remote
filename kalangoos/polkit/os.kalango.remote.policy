@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- Kalango Remote: what KalangoOS's agents may do on a saved SSH machine (`kalango-remote machine-profile`,
+     app/src/ssh/support.rs). The person's own password every time (auth_self, never kept): a terminal is no proof
+     of a person, an agent can open a pseudo-terminal and type. KalangoOS installs it in /usr/share/polkit-1/actions. -->
+<policyconfig>
+  <vendor>KalangoOS</vendor>
+  <vendor_url>https://kalangoos.com</vendor_url>
+  <action id="os.kalango.remote.agent-profile">
+    <description>Change what agents may do on an SSH machine</description>
+    <description xml:lang="pt_BR">Mudar o que os agentes podem fazer numa máquina SSH</description>
+    <message>Kalango Remote wants to change what KalangoOS's agents may do on one of your SSH machines. Confirm only if you asked for it yourself.</message>
+    <message xml:lang="pt_BR">O Kalango Remote quer mudar o que os agentes do KalangoOS podem fazer numa das suas máquinas SSH. Só confirme se foi você que pediu.</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+</policyconfig>

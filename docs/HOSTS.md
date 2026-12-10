@@ -85,6 +85,7 @@ inteiro e trocado por `rename`, então quem lê nunca vê metade de um arquivo. 
 | | `user`, `identity`, `jump`, `keepalive`, `forward_agent` | `null` = herda do grupo (e dos grupos acima). Um valor aqui é uma exceção só deste servidor. |
 | | `confirm` | Pedir confirmação antes de conectar (o Kalango Remote pede; o Terminal confirma comandos destrutivos nessas abas). |
 | | `last_used` | Segundos Unix. |
+| | `agent_profile` | O que os agentes do KalangoOS podem fazer nesta máquina: `nenhum` (padrão), `consultar` (só a lista de leitura) ou `agir` (hoje igual a `consultar`: nada executa). Muda só com `kalango-remote machine-profile ID PERFIL`, depois que a pessoa confirma com a própria senha no diálogo do polkit (ação `os.kalango.remote.agent-profile`). No KalangoOS os agentes não alcançam este arquivo (`~/.config/kalango` é protegido). |
 | `groups[]` | `parent` | Grupos aninhados. O valor efetivo é o do servidor; senão o do grupo mais próximo que tiver; senão o padrão (usuário local, sem chave, sem salto, keepalive 0). Um ciclo de grupos para a busca. |
 | `identities[]` | `kind` | `vault-key` (chave privada no cofre), `vault-password` (senha no cofre), `agent` (chave do ssh-agent do sistema, inclusive chaves físicas). Os segredos **nunca** estão neste arquivo. |
 | `forwards[]` | `kind` | `local` (`-L listen:target`), `remote` (`-R listen:target`), `dynamic` (`-D listen`, SOCKS). |

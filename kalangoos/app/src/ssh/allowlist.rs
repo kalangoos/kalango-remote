@@ -244,14 +244,13 @@ fn log_holds_secrets(f: &str) -> bool {
 
 /// The log files `tail` may read, by folder: only files that record the service's own errors and nothing about people. Not
 /// listed on purpose: `nginx/access.log` (client addresses and URLs with tokens), `samba/` (user names and failed logins),
-/// `apt/history.log` (the command line of whoever installed), `postgresql/` (failed statements, passwords in them),
-/// `cups/`, `mongodb/`, `chrony/`. A rotated copy (`error.log.1`) is the same file.
+/// `apt/history.log` (the command line of whoever installed), `postgresql/`, `mysql/` and `mariadb/` (failed statements,
+/// passwords in them: the same services whose journal is not read), `cups/`, `mongodb/`, `chrony/`. A rotated copy
+/// (`error.log.1`) is the same file.
 const LOG_FILES: &[(&str, &[&str])] = &[
     ("nginx", &["error.log"]),
     ("apache2", &["error.log"]),
     ("httpd", &["error_log"]),
-    ("mysql", &["error.log"]),
-    ("mariadb", &["error.log"]),
     ("redis", &["redis-server.log"]),
     ("unattended-upgrades", &["unattended-upgrades.log"]),
     ("apt", &["term.log"]),
@@ -312,8 +311,16 @@ mod tests {
                 assert!(check(&d).is_err(), "{d} should be denied");
             }
         }
+        // nor their log files, for `tail`
+        for dir in ["postgresql", "mysql", "mariadb", "mongodb", "cups", "samba"] {
+            assert!(!LOG_FILES.iter().any(|(d, _)| *d == dir), "{dir} is in LOG_FILES");
+            for f in ["error.log", "error.log.1", "mysql.log", "postgresql-16-main.log", "mongod.log", "error_log", "log.smbd"] {
+                assert!(check(&format!("tail -n 5 /var/log/{dir}/{f}")).is_err(), "{dir}/{f} should be denied");
+            }
+        }
         // the maintenance services are still read
         assert!(check("journalctl -u nginx -n 50 --no-pager").is_ok() && check("systemctl status redis-server").is_ok());
+        assert!(check("tail -n 5 /var/log/nginx/error.log").is_ok());
     }
 
     #[test]

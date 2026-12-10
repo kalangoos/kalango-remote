@@ -12,16 +12,16 @@
 //!       Only `consult` runs, and only commands of the read-only allowlist: `act` is refused on every
 //!       machine until KalangoOS has the approval screen for changes (its `remoto.executar` is not delivered).
 //!   kalango-remote machine-profile ID nenhum|consultar|agir
-//!       sets the profile; only for a person at a terminal (stdin and stderr are terminals and the person
-//!       types `sim`), so a process an agent started cannot raise it.
+//!       sets the profile, only when polkit says yes: KalangoOS's authentication dialog asks the person's
+//!       password each time. A terminal proves nothing (an agent can open a pseudo-terminal and type `sim`).
 //!
 //! The credentials are read from the system vault in this process and reach only the `ssh` child (a 0600
 //! file in the runtime directory that is deleted when the command ends); they are never printed.
 
 use std::{
-    io::{IsTerminal, Read},
+    io::Read,
     os::unix::process::CommandExt,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -618,30 +618,9 @@ fn cli_run(args: &[String]) -> i32 {
 }
 
 fn cli_profile(args: &[String]) -> i32 {
-    let [id, value] = args else { return usage() };
-    let profile = match value.as_str() {
-        "nenhum" => AgentProfile::None,
-        "consultar" => AgentProfile::Consult,
-        "agir" => AgentProfile::Act,
-        _ => return usage(),
-    };
     let mut f = HostsFile::load();
-    if f.host(id).is_none() {
-        eprintln!("kalango-remote: unknown machine {id:?}");
-        return 2;
-    }
-    if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
-        eprintln!("kalango-remote: the profile can only be changed by a person at a terminal");
-        return 3;
-    }
-    eprint!("Permit agents to use {id} as \"{value}\"? Type sim to confirm: ");
-    let mut line = String::new();
-    if std::io::stdin().read_line(&mut line).is_err() || line.trim() != "sim" {
-        eprintln!("not changed");
-        return 1;
-    }
-    if let Some(h) = f.hosts.iter_mut().find(|h| &h.id == id) {
-        h.agent_profile = profile;
+    if let Err(code) = change_profile(&mut f, args, Path::new(PKCHECK)) {
+        return code;
     }
     match f.save() {
         Ok(()) => 0,
@@ -649,6 +628,80 @@ fn cli_profile(args: &[String]) -> i32 {
             eprintln!("kalango-remote: {e}");
             1
         }
+    }
+}
+
+/// The polkit action a profile change needs. KalangoOS installs it
+/// (`/usr/share/polkit-1/actions/os.kalango.remote.policy`) as `auth_self` without keeping: the person's own password,
+/// every time. Without it, or without a yes, nothing changes.
+pub const PROFILE_ACTION: &str = "os.kalango.remote.agent-profile";
+const PKCHECK: &str = "/usr/bin/pkcheck";
+
+/// Sets the profile of machine `args[0]` to `args[1]` in `f` (the caller saves) once `pkcheck` authorizes this process;
+/// otherwise the exit code.
+fn change_profile(f: &mut HostsFile, args: &[String], pkcheck: &Path) -> Result<(), i32> {
+    let [id, value] = args else {
+        return Err(usage());
+    };
+    let profile = match value.as_str() {
+        "nenhum" => AgentProfile::None,
+        "consultar" => AgentProfile::Consult,
+        "agir" => AgentProfile::Act,
+        _ => return Err(usage()),
+    };
+    if f.host(id).is_none() {
+        eprintln!("kalango-remote: unknown machine {id:?}");
+        return Err(2);
+    }
+    if let Err(e) = person_confirms(pkcheck) {
+        eprintln!("kalango-remote: not changed: {e}");
+        return Err(1);
+    }
+    if let Some(h) = f.hosts.iter_mut().find(|h| &h.id == id) {
+        h.agent_profile = profile;
+    }
+    Ok(())
+}
+
+/// `pid,start-time,uid` of this process: the subject polkit decides about (the start time closes the pid-reuse race).
+fn polkit_subject() -> Option<String> {
+    let stat = std::fs::read_to_string("/proc/self/stat").ok()?;
+    // after the command name (which may hold spaces and parentheses) come the fields from the 3rd on: the 22nd is the
+    // start time
+    let rest = stat.get(stat.rfind(')')? + 2..)?;
+    let start = rest.split(' ').nth(19)?;
+    // SAFETY: getuid only reads this process's real user id.
+    let uid = unsafe { libc::getuid() };
+    Some(format!("{},{start},{uid}", std::process::id()))
+}
+
+/// Asks polkit whether this process may change an agent profile, letting it ask the person through the session's
+/// authentication agent (KalangoOS's shell). Never polkit's own text agent on this terminal: whatever runs the terminal
+/// would be the one answering.
+fn person_confirms(pkcheck: &Path) -> Result<(), String> {
+    let subject = polkit_subject().ok_or("could not identify this process for polkit")?;
+    let status = Command::new(pkcheck)
+        .args([
+            "--action-id",
+            PROFILE_ACTION,
+            "--process",
+            &subject,
+            "--allow-user-interaction",
+        ])
+        .env_clear()
+        .env("PATH", SSH_PATH)
+        .env(
+            "LANG",
+            std::env::var("LANG").unwrap_or_else(|_| "C.UTF-8".into()),
+        )
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .status()
+        .map_err(|e| format!("could not ask polkit: {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err("polkit did not authorize it (the person's password was not confirmed)".into())
     }
 }
 
@@ -681,6 +734,109 @@ mod tests {
             ..Default::default()
         });
         f
+    }
+
+    /// A stand-in for pkcheck that writes down its arguments and answers `code`.
+    fn fake_pkcheck(name: &str, code: i32) -> (PathBuf, PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!(
+            "kalango-remote-pkcheck-{}-{name}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (exe, log) = (dir.join("pkcheck"), dir.join("args"));
+        std::fs::write(
+            &exe,
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nexit {code}\n",
+                log.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (exe, log)
+    }
+
+    fn profile_args(id: &str, value: &str) -> Vec<String> {
+        vec![id.into(), value.into()]
+    }
+
+    /// No terminal and no typed `sim` decide a profile: only polkit's yes (the person's password) does.
+    #[test]
+    fn the_profile_changes_only_when_polkit_says_yes() {
+        let (no, _) = fake_pkcheck("no", 1);
+        let (dismissed, _) = fake_pkcheck("dismissed", 3);
+        for refuse in [&no, &dismissed, &PathBuf::from("/nonexistent/pkcheck")] {
+            let mut f = file(AgentProfile::None);
+            assert_eq!(
+                change_profile(&mut f, &profile_args("web", "agir"), refuse),
+                Err(1),
+                "{refuse:?}"
+            );
+            assert_eq!(f.hosts[0].agent_profile, AgentProfile::None, "{refuse:?}");
+        }
+        let (yes, log) = fake_pkcheck("yes", 0);
+        let mut f = file(AgentProfile::None);
+        assert_eq!(
+            change_profile(&mut f, &profile_args("web", "consultar"), &yes),
+            Ok(())
+        );
+        assert_eq!(f.hosts[0].agent_profile, AgentProfile::Consult);
+        // the question is about this very process, may ask the person, and never through polkit's text agent here
+        let asked: Vec<String> = std::fs::read_to_string(&log)
+            .unwrap()
+            .lines()
+            .map(String::from)
+            .collect();
+        let subject = asked
+            .iter()
+            .position(|a| a == "--process")
+            .map(|i| asked[i + 1].clone())
+            .unwrap();
+        assert!(
+            subject.starts_with(&format!("{},", std::process::id()))
+                && subject.split(',').count() == 3,
+            "{asked:?}"
+        );
+        assert!(
+            asked
+                .windows(2)
+                .any(|w| w == ["--action-id", PROFILE_ACTION]),
+            "{asked:?}"
+        );
+        assert!(
+            asked.iter().any(|a| a == "--allow-user-interaction"),
+            "{asked:?}"
+        );
+        assert!(
+            !asked.iter().any(|a| a == "--enable-internal-agent"),
+            "{asked:?}"
+        );
+        // an unknown machine or profile is refused before polkit is asked
+        assert_eq!(
+            change_profile(&mut f, &profile_args("nope", "agir"), &yes),
+            Err(2)
+        );
+        assert_eq!(
+            change_profile(&mut f, &profile_args("web", "root"), &yes),
+            Err(2)
+        );
+        assert_eq!(f.hosts[0].agent_profile, AgentProfile::Consult);
+    }
+
+    /// The action KalangoOS installs: the person's own password every time, nothing without an active session.
+    #[test]
+    fn the_polkit_action_asks_the_password_every_time() {
+        let policy = include_str!("../../../polkit/os.kalango.remote.policy");
+        assert!(policy.contains(&format!("<action id=\"{PROFILE_ACTION}\">")));
+        assert_eq!(policy.matches("<action ").count(), 1);
+        for line in [
+            "<allow_any>no</allow_any>",
+            "<allow_inactive>no</allow_inactive>",
+            "<allow_active>auth_self</allow_active>",
+        ] {
+            assert!(policy.contains(line), "{line}");
+        }
     }
 
     #[test]

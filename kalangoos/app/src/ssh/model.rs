@@ -41,6 +41,19 @@ impl Default for ConnType {
     }
 }
 
+/// What KalangoOS's agents may do on a machine through `kalango-remote ssh-run` (docs/SUPORTE-REMOTO.md).
+/// Stored in hosts.json as `agent_profile`; the default, `nenhum`, keeps agents out.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AgentProfile {
+    #[default]
+    #[serde(rename = "nenhum")]
+    None,
+    #[serde(rename = "consultar")]
+    Consult,
+    #[serde(rename = "agir")]
+    Act,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct Host {
@@ -57,6 +70,7 @@ pub struct Host {
     /// ask before connecting (production servers)
     pub confirm: bool,
     pub last_used: u64,
+    pub agent_profile: AgentProfile,
 }
 
 impl Default for Host {
@@ -72,6 +86,7 @@ impl Default for Host {
             own: Settings::default(),
             confirm: false,
             last_used: 0,
+            agent_profile: AgentProfile::None,
         }
     }
 }

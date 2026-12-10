@@ -6,6 +6,8 @@
 //!   kalango-remote end-sessions         ends the sessions going on in the running app (KalangoOS's niri runs it
 //!                                       on Esc Esc while someone is connected)
 //!   kalango-remote agent-plan FILE|-    shows the agent's plan for approval and answers with the decision (plan.rs)
+//!   kalango-remote machines --json | ssh-run --machine ID --profile consult -- CMD | machine-profile ID P
+//!                                       remote support for agents, read-only, never exposing a secret (ssh/support.rs)
 //!   kalango-remote ssh-command HOST-ID  the command that opens a saved SSH server, as a JSON array
 //!                                       (for KalangoOS's Terminal; docs/HOSTS.md)
 
@@ -45,6 +47,10 @@ fn main() -> glib::ExitCode {
     harden_self();
     // the Terminal's side of the SSH contract: no window, an answer on stdout
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // agents' remote support (no window, JSON on stdout; docs/SUPORTE-REMOTO.md in KalangoOS)
+    if let Some(code) = ssh::support::cli(&args) {
+        return glib::ExitCode::from(code);
+    }
     // scripts and tests: import ~/.ssh (config, keys, known_hosts); read a server's key and what the
     // known_hosts say about it (prints `known`, `unknown` or `changed` and the fingerprint)
     if args.first().map(String::as_str) == Some("ssh-import") {

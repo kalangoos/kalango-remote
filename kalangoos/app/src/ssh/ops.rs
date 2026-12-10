@@ -39,7 +39,7 @@ fn proxy_args(f: &HostsFile, h: &Host, materialize: bool) -> Result<Vec<String>,
 
 /// The options every ssh to `h` takes: our known_hosts (strict or not), its identity, keepalive, agent
 /// forwarding and how to reach it.
-fn host_opts(f: &HostsFile, h: &Host, materialize: bool, strict: bool) -> Result<Vec<String>, String> {
+pub(super) fn host_opts(f: &HostsFile, h: &Host, materialize: bool, strict: bool) -> Result<Vec<String>, String> {
     let e = f.effective(h);
     let kh = super::model::known_hosts_path().display().to_string();
     let mut o: Vec<String> = vec!["-F".into(), "/dev/null".into()];
@@ -208,7 +208,7 @@ pub fn agent_keys() -> Vec<Identity> {
         .collect()
 }
 
-fn runtime_dir() -> PathBuf {
+pub(super) fn runtime_dir() -> PathBuf {
     std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("kalango-remote")
 }
 

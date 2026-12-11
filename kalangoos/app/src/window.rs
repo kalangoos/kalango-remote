@@ -218,6 +218,10 @@ impl Window {
             if let Some(h) = w.upgrade().and_then(|w| w.home.borrow().clone()) {
                 h.stop_sharing();
             }
+            // and closes a system chooser the SSH page has open: the app may run on without this window
+            if let Some(ssh) = w.upgrade().and_then(|w| w.ssh.borrow().clone()) {
+                ssh.close_chooser();
+            }
             glib::Propagation::Proceed
         });
         this

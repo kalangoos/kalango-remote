@@ -10,6 +10,8 @@
 //!                                       remote support for agents, read-only, never exposing a secret (ssh/support.rs)
 //!   kalango-remote ssh-command HOST-ID  the command that opens a saved SSH server, as a JSON array
 //!                                       (for KalangoOS's Terminal; docs/HOSTS.md)
+//!   kalango-remote --choose-file TITLE FOLDER
+//!                                       the system's file chooser, run by the app itself (portal_chooser.rs)
 
 mod access;
 mod core;
@@ -19,6 +21,7 @@ mod incoming;
 mod kalangod;
 mod plan;
 mod plan_panel;
+mod portal_chooser;
 mod secrets;
 mod session;
 mod settings;
@@ -44,6 +47,11 @@ fn harden_self() {
 }
 
 fn main() -> glib::ExitCode {
+    // the one exception, on purpose before harden_self: a fresh exec of this program that only asks the portal for
+    // a file, which the portal refuses to a non-dumpable process (portal_chooser.rs)
+    if std::env::args_os().nth(1).is_some_and(|a| a == "--choose-file") {
+        return portal_chooser::cli();
+    }
     harden_self();
     // the Terminal's side of the SSH contract: no window, an answer on stdout
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -137,13 +145,18 @@ mod harden_tests {
         assert!(std::fs::read("/proc/self/environ").is_err() || nix_is_root());
     }
 
-    // the first thing `main` does is `harden_self()`: nothing starts, reads input or opens a socket before that
+    // the first thing `main` does is `harden_self()`: nothing starts, reads input or opens a socket before that,
+    // except the portal chooser mode, a process of its own that returns without reaching the rest of main
     #[test]
     fn main_hardens_the_process_first() {
         let src = include_str!("main.rs");
         let body = &src[src.find("fn main() -> glib::ExitCode {").unwrap() + "fn main() -> glib::ExitCode {".len()..];
-        let first = body.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with("//")).unwrap_or("");
-        assert_eq!(first, "harden_self();", "harden_self() must be the first statement of main");
+        let first: Vec<&str> = body.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("//")).take(4).collect();
+        assert_eq!(
+            first,
+            ["if std::env::args_os().nth(1).is_some_and(|a| a == \"--choose-file\") {", "return portal_chooser::cli();", "}", "harden_self();"],
+            "harden_self() must be the first statement of main after the portal chooser mode"
+        );
     }
     fn nix_is_root() -> bool {
         // SAFETY: getuid has no preconditions.

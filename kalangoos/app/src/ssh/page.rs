@@ -44,6 +44,8 @@ pub struct SshPage {
     // keys
     keys_box: gtk::Box,
     key_detail: gtk::Box,
+    /// the system's chooser for "Import existing key" in portal sessions
+    key_chooser: crate::portal_chooser::Chooser,
 }
 
 fn section(text: &str) -> gtk::Label {
@@ -196,6 +198,7 @@ impl SshPage {
             running: RefCell::new(HashMap::new()),
             keys_box,
             key_detail,
+            key_chooser: Default::default(),
         });
 
         for (i, b) in tab_buttons.iter().enumerate() {
@@ -1435,6 +1438,9 @@ impl SshPage {
     }
 
     fn import_key_dialog(self: &Rc<Self>) {
+        if crate::portal_chooser::session_wants_portals() {
+            return self.import_key_through_portal();
+        }
         let chooser = gtk::FileDialog::builder().title(tr("Import existing key")).initial_folder(&gtk::gio::File::for_path(glib::home_dir().join(".ssh"))).build();
         let me = Rc::downgrade(self);
         let parent = self.root.root().and_downcast::<gtk::Window>();
@@ -1451,6 +1457,47 @@ impl SshPage {
                 Err(e) => p.toast(&e),
             }
         });
+    }
+
+    /// The same import where GTK would ask the portal itself, which refuses this non-dumpable app: a helper process
+    /// opens the chooser (portal_chooser.rs).
+    fn import_key_through_portal(self: &Rc<Self>) {
+        let me = Rc::downgrade(self);
+        let opened = self.key_chooser.open(tr("Import existing key"), &glib::home_dir().join(".ssh"), move |r| {
+            if let Some(p) = me.upgrade() {
+                p.import_chosen_key(r);
+            }
+        });
+        if let Err(e) = opened {
+            self.import_chosen_key(Err(e));
+        }
+    }
+
+    /// Closes the system's chooser this page has open, if any: the main window is closing, and the app may run on
+    /// (a session's window keeps it running) with nobody to take the file.
+    pub fn close_chooser(&self) {
+        self.key_chooser.close();
+    }
+
+    /// What the system's chooser answered for "Import existing key": a file to import, a cancel, or why there is none.
+    fn import_chosen_key(self: &Rc<Self>, chosen: Result<Option<std::path::PathBuf>, crate::portal_chooser::ChooserError>) {
+        let path = match chosen {
+            Ok(Some(path)) => path,
+            Ok(None) => return,
+            Err(e) => {
+                eprintln!("kalango-remote: file chooser: {e}");
+                return self.toast(chooser_error_text(&e));
+            }
+        };
+        let res = ops::import_key(&self.data.borrow(), &path);
+        match res {
+            Ok(i) => {
+                self.data.borrow_mut().identities.push(i);
+                self.save();
+                self.fill_keys();
+            }
+            Err(e) => self.toast(&e),
+        }
     }
 
     // --------------------------------------------------------------------------------- reachability
@@ -1507,6 +1554,14 @@ fn origin_text(o: &str) -> String {
             Some(path) => trf("imported from {path}", &[("path", path.to_owned())]),
             None => o.to_owned(),
         },
+    }
+}
+
+/// What the person reads when the system's chooser gave no file: a file the app cannot take is not a failed chooser.
+fn chooser_error_text(e: &crate::portal_chooser::ChooserError) -> &'static str {
+    match e {
+        crate::portal_chooser::ChooserError::Unusable(_) => tr("The chosen file cannot be used here"),
+        crate::portal_chooser::ChooserError::Failed(_) => tr("Could not open the file chooser"),
     }
 }
 
@@ -1599,6 +1654,16 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_chooser_error_has_its_own_message() {
+        use crate::portal_chooser::ChooserError;
+        let unusable = chooser_error_text(&ChooserError::Unusable("not a local file".into()));
+        let failed = chooser_error_text(&ChooserError::Failed("the portal left the session bus".into()));
+        assert_eq!(unusable, tr("The chosen file cannot be used here"));
+        assert_eq!(failed, tr("Could not open the file chooser"));
+        assert_ne!(unusable, failed);
+    }
 
     #[test]
     fn forwards_are_checked() {

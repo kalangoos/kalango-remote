@@ -53,6 +53,8 @@ fn main() -> glib::ExitCode {
         return portal_chooser::cli();
     }
     harden_self();
+    // (while the process has a single thread: it changes the environment)
+    portal_chooser::keep_gtk_off_the_portal();
     // the Terminal's side of the SSH contract: no window, an answer on stdout
     let args: Vec<String> = std::env::args().skip(1).collect();
     // agents' remote support (no window, JSON on stdout; docs/SUPORTE-REMOTO.md in KalangoOS)
@@ -151,11 +153,18 @@ mod harden_tests {
     fn main_hardens_the_process_first() {
         let src = include_str!("main.rs");
         let body = &src[src.find("fn main() -> glib::ExitCode {").unwrap() + "fn main() -> glib::ExitCode {".len()..];
-        let first: Vec<&str> = body.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("//")).take(4).collect();
+        let first: Vec<&str> = body.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("//")).take(5).collect();
         assert_eq!(
             first,
-            ["if std::env::args_os().nth(1).is_some_and(|a| a == \"--choose-file\") {", "return portal_chooser::cli();", "}", "harden_self();"],
-            "harden_self() must be the first statement of main after the portal chooser mode"
+            [
+                "if std::env::args_os().nth(1).is_some_and(|a| a == \"--choose-file\") {",
+                "return portal_chooser::cli();",
+                "}",
+                "harden_self();",
+                "portal_chooser::keep_gtk_off_the_portal();"
+            ],
+            "harden_self() must be the first statement of main after the portal chooser mode, and GTK's portals go off \
+             before anything else runs (the environment changes while the process has a single thread)"
         );
     }
     fn nix_is_root() -> bool {

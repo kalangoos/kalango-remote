@@ -223,9 +223,36 @@ impl std::fmt::Display for ChooserError {
 }
 
 /// Whether GTK's dialogs go through the portal in this session: GTK 4 does so with `portals` in `GDK_DEBUG`, which
-/// KalangoOS sets.
+/// KalangoOS sets (as the app found it when it started, before [`keep_gtk_off_the_portal`]).
 pub fn session_wants_portals() -> bool {
-    wants_portals(std::env::var("GDK_DEBUG").ok().as_deref())
+    match SESSION_GDK_DEBUG.get() {
+        Some(found) => wants_portals(found.as_deref()),
+        None => wants_portals(std::env::var("GDK_DEBUG").ok().as_deref()),
+    }
+}
+
+/// `GDK_DEBUG` as the app found it when it started.
+static SESSION_GDK_DEBUG: OnceLock<Option<String>> = OnceLock::new();
+
+/// The portal refuses GTK's own requests too, where the session sends GTK to it: GDK reads its settings from the portal
+/// at the start, and the refusal is a warning in the person's journal. The app needs neither the portal's settings nor
+/// its file chooser (its theme comes from KalangoOS's file, its file chooser is the helper's), so before GTK starts this turns GTK's portals off for the app, keeping what the
+/// session asked for in [`session_wants_portals`]. GTK 4.14 reads `portals` before `no-portals` (gdk.c,
+/// gdk_should_use_portal), so `portals` has to go. Called first thing in `main`, while the process has a single thread.
+pub fn keep_gtk_off_the_portal() {
+    let found = std::env::var("GDK_DEBUG").ok();
+    if let Some(flags) = without_portals(found.as_deref()) {
+        std::env::set_var("GDK_DEBUG", flags);
+    }
+    let _ = SESSION_GDK_DEBUG.set(found);
+}
+
+/// `GDK_DEBUG` with `portals` swapped for `no-portals`; None when it has no `portals` (GTK is then left as it is).
+fn without_portals(gdk_debug: Option<&str>) -> Option<String> {
+    let flags = gdk_debug.filter(|_| wants_portals(gdk_debug))?;
+    let mut kept: Vec<&str> = flags.split([':', ';', ',', ' ', '\t']).filter(|f| !f.is_empty() && *f != "portals").collect();
+    kept.push("no-portals");
+    Some(kept.join(","))
 }
 
 fn wants_portals(gdk_debug: Option<&str>) -> bool {
@@ -535,6 +562,19 @@ mod tests {
         assert!(wants_portals(Some("events,portals")));
         assert!(!wants_portals(None));
         assert!(!wants_portals(Some("portal,no-portals")));
+    }
+
+    /// The app's GTK leaves the portal alone (it refuses this non-dumpable app anyway), and the session's wish stays.
+    #[test]
+    fn the_apps_gtk_does_not_ask_the_portal() {
+        assert_eq!(without_portals(Some("portals")).as_deref(), Some("no-portals"));
+        assert_eq!(without_portals(Some("events,portals:portals")).as_deref(), Some("events,no-portals"));
+        assert_eq!(without_portals(None), None);
+        assert_eq!(without_portals(Some("events")), None);
+        assert_eq!(without_portals(Some("no-portals")), None);
+        for flags in [Some("portals"), Some("events,portals")] {
+            assert!(!wants_portals(without_portals(flags).as_deref()), "{flags:?}");
+        }
     }
 
     /// What the helper is started with: nothing of the app's environment beyond the loader's path, the bus, HOME and

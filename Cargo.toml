@@ -230,6 +230,10 @@ libxdo-sys = { path = "libs/libxdo-sys-stub" }
 # buffer one read_buffer_size chunk at a time as the bytes actually arrive. Patched rather than
 # depended on directly, so tokio-tungstenite's own tungstenite resolves to the same copy.
 tungstenite = { git = "https://github.com/rustdesk-org/tungstenite-rs", rev = "efce47e5364f00a63302cf07ab1fb13ded478914" }
+
+# default_net, by the RustDesk project, has no licence: the same function, written here (only hbb_common uses it)
+[patch."https://github.com/rustdesk-org/default_net"]
+default_net = { path = "libs/default_net" }
 # One branch off upstream v0.13.0, the tag whose crate versions match this stack.
 # webrtc-util: reads the Windows adapter list's IPv6 addresses as host-order u16 groups, so every
 # one comes out byte-swapped, fails to bind, and ICE gathers no IPv6 host candidate on Windows;

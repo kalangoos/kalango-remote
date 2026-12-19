@@ -1,0 +1,10 @@
+[package]
+name = "default_net"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+description = "The MAC address of the network interface this computer reaches the others through"
+publish = false
+
+# Written for Kalango Remote, from what Linux publishes in /proc/net and /sys/class/net and from how hbb_common calls it.
+# It takes the place of github.com/rustdesk-org/default_net ([patch] in the workspace's Cargo.toml), which has no licence.
